@@ -113,3 +113,8 @@
       </integration>
   no_log: true
   notify: Restart wazuh-manager
+
+- name: Ensure wazuh-manager is running
+  ansible.builtin.service:
+    name: wazuh-manager
+    state: started
