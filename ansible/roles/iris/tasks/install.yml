@@ -1,0 +1,97 @@
+---
+- name: Create IRIS installation directory
+  ansible.builtin.file:
+    path: "{{ iris_install_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Clone DFIR-IRIS repository at pinned release
+  ansible.builtin.git:
+    repo: "{{ iris_repo_url }}"
+    dest: "{{ iris_src_dir }}"
+    version: "{{ iris_version }}"
+    depth: 1
+    force: true
+
+- name: Ensure IRIS web certificates directory exists
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates"
+    state: directory
+    mode: "0755"
+
+- name: Generate self-signed TLS certificate for IRIS
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - rsa:2048
+      - -sha256
+      - -days
+      - "{{ iris_cert_days }}"
+      - -nodes
+      - -keyout
+      - "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_key_filename }}"
+      - -out
+      - "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+      - -subj
+      - "/CN={{ iris_hostname }}"
+      - -addext
+      - "subjectAltName={{ iris_cert_san }}"
+    creates: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+
+- name: Restrict permissions on IRIS TLS private key
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_key_filename }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Render DFIR-IRIS environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ iris_src_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  register: iris_env_file
+
+- name: Pull DFIR-IRIS container images
+  ansible.builtin.command:
+    cmd: docker compose pull
+    chdir: "{{ iris_src_dir }}"
+  register: iris_compose_pull
+  changed_when: "'Downloaded newer image' in (iris_compose_pull.stdout ~ iris_compose_pull.stderr)"
+
+- name: Start DFIR-IRIS stack
+  ansible.builtin.command:
+    cmd: docker compose up -d --remove-orphans
+    chdir: "{{ iris_src_dir }}"
+  register: iris_compose_up
+  changed_when: >-
+    'Started' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    'Created' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    'Recreated' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    iris_env_file.changed
+
+- name: Wait for DFIR-IRIS API to accept the admin API key
+  ansible.builtin.uri:
+    url: "https://localhost:{{ iris_https_port }}/api/ping"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ iris_adm_api_key }}"
+    validate_certs: false
+    status_code: 200
+  register: iris_ping
+  until: iris_ping.status == 200
+  retries: 90
+  delay: 10
+  no_log: true
+
+- name: Show DFIR-IRIS access information
+  ansible.builtin.debug:
+    msg:
+      - "DFIR-IRIS is available at https://{{ iris_hostname }}"
+      - "Admin user: {{ iris_adm_username }} (password in secret_vault.yml as iris_adm_password)"
+      - "Default customer: IrisInitialClient (id {{ iris_customer_id }})"

@@ -4,6 +4,8 @@ import sys
 import subprocess
 import shutil
 import json
+import secrets
+import string
 import yaml
 
 from cyberlab_common import ansible_playbook_cmd
@@ -14,6 +16,24 @@ RED = "\033[91m"
 CYAN = "\033[96m"
 YELLOW = "\033[93m"
 RESET = "\033[0m"
+
+
+def generate_alnum_secret(length=64):
+    """Generate a URL/YAML-safe random secret (letters and digits only)."""
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
+def generate_iris_password(length=24):
+    """Generate a DFIR-IRIS admin password that meets its password policy."""
+    alphabet = string.ascii_letters + string.digits + "!@#%^*-_=+"
+    while True:
+        password = ''.join(secrets.choice(alphabet) for _ in range(length))
+        if (any(c.islower() for c in password)
+                and any(c.isupper() for c in password)
+                and any(c.isdigit() for c in password)
+                and any(c in "!@#%^*-_=+" for c in password)):
+            return password
 
 class CyberLabManager:
     def __init__(self):
@@ -30,8 +50,8 @@ class CyberLabManager:
             ("enroll_elastic_agents.yml", "Enroll Elastic Agents"),
             ("setup_wazuh.yml", "Wazuh Manager Setup"),
             ("enroll_wazuh_agents.yml", "Enroll Wazuh Agents"),
-            ("setup_thehive.yml", "Setup TheHive & SOC Manager"),
-            ("wazuh_thehive_integration.yml", "Wazuh-TheHive Integration"),
+            ("setup_iris.yml", "Setup DFIR-IRIS"),
+            ("wazuh_iris_integration.yml", "Wazuh-IRIS Integration"),
             ("suricata_setup.yml", "Suricata Setup on SOC-01-SRV"),
             ("setup_paperclip.yml", "Paperclip Setup on AISOC-01-SRV")
         ]
@@ -292,7 +312,9 @@ class CyberLabManager:
             if not domain_netbios_name:
                 self.print_status("Domain NetBIOS name cannot be empty.", "ERROR")
                 return False, None, None, None
-            
+
+            company_name = input("Enter Organization/Company Name (default: FrostSec Corp): ").strip() or "FrostSec Corp"
+
             print("Enter DNS Forwarders (press Enter after each, empty line to finish):")
             dns_forwarders = []
             while True:
@@ -300,33 +322,32 @@ class CyberLabManager:
                 if not forwarder:
                     break
                 dns_forwarders.append(forwarder)
-            
+
             if not dns_forwarders:
                 # Default to Google DNS if none provided
                 dns_forwarders = ['8.8.8.8', '8.8.4.4']
                 self.print_status("No DNS forwarders provided, using defaults: 8.8.8.8, 8.8.4.4", "WARN")
-            
-            # Build YAML content
-            yaml_content = """---
-# Variables for all hosts
-# Domain Configuration
-domain_name: {domain_name}
-domain_netbios_name: {domain_netbios_name}
 
-# DNS Configuration
-dns_forwarders:
-""".format(
-                domain_name=domain_name,
-                domain_netbios_name=domain_netbios_name
+            # Build YAML content
+            all_vars = {
+                'domain_name': domain_name,
+                'domain_netbios_name': domain_netbios_name,
+                'company_name': company_name,
+                'dns_forwarders': dns_forwarders,
+                'iris_adm_username': 'soc-manager',
+                'iris_adm_email': f'soc-manager@{domain_name}',
+            }
+            yaml_content = (
+                "---\n"
+                "# Variables for all hosts\n"
+                "# Domain Configuration\n"
+                + yaml.safe_dump(all_vars, sort_keys=False, default_flow_style=False)
             )
-            
-            for forwarder in dns_forwarders:
-                yaml_content += f"  - {forwarder}\n"
-            
+
             # Write the file
             with open(all_yml_path, 'w') as f:
                 f.write(yaml_content)
-            
+
             self.print_status(f"Created {os.path.basename(all_yml_path)}", "SUCCESS")
             return True, domain_name, domain_netbios_name, dns_forwarders
             
@@ -437,36 +458,30 @@ ansible_become_method: runas
             elastic_custom_password = input("Elastic Custom Password: ").strip()
             wazuh_api_password = input("Wazuh API Password: ").strip()
             wazuh_admin_password = input("Wazuh Admin Password: ").strip()
-            
+
+            # Generate DFIR-IRIS secrets (also viewable in the vault/UI)
+            iris_secrets = {
+                'iris_adm_password': generate_iris_password(),
+                'iris_adm_api_key': secrets.token_urlsafe(48),
+                'iris_secret_key': generate_alnum_secret(64),
+                'iris_security_password_salt': generate_alnum_secret(64),
+                'postgres_password': generate_alnum_secret(40),
+                'postgres_admin_password': generate_alnum_secret(40),
+            }
+
             # Build the YAML content
-            vault_content = """---
-# Windows/AD Administrator
-win_username: {win_username}
-win_password: {win_password}
-
-# Domain Recovery
-dsrm_password: {dsrm_password}
-
-# User Passwords
-dave_password: {dave_password}
-sophia_password: {sophia_password}
-
-# ELK Stack
-elastic_custom_password: {elastic_custom_password}
-
-# Wazuh
-wazuh_api_password: {wazuh_api_password}
-wazuh_admin_password: {wazuh_admin_password}
-""".format(
-                win_username=win_username,
-                win_password=win_password,
-                dsrm_password=dsrm_password,
-                dave_password=dave_password,
-                sophia_password=sophia_password,
-                elastic_custom_password=elastic_custom_password,
-                wazuh_api_password=wazuh_api_password,
-                wazuh_admin_password=wazuh_admin_password
-            )
+            vault_data = {
+                'win_username': win_username,
+                'win_password': win_password,
+                'dsrm_password': dsrm_password,
+                'dave_password': dave_password,
+                'sophia_password': sophia_password,
+                'elastic_custom_password': elastic_custom_password,
+                'wazuh_api_password': wazuh_api_password,
+                'wazuh_admin_password': wazuh_admin_password,
+                **iris_secrets,
+            }
+            vault_content = "---\n" + yaml.safe_dump(vault_data, sort_keys=False, default_flow_style=False)
             
             # Create a temporary file with the content
             import tempfile
@@ -498,6 +513,11 @@ wazuh_admin_password: {wazuh_admin_password}
                 os.chmod(vault_path, 0o600)
                 
                 self.print_status(f"Created encrypted {os.path.basename(vault_path)}", "SUCCESS")
+                self.print_status(
+                    "DFIR-IRIS admin account 'soc-manager' and API key generated; "
+                    "view iris_adm_password / iris_adm_api_key in the vault.",
+                    "INFO",
+                )
                 return True
                 
             except Exception as e:

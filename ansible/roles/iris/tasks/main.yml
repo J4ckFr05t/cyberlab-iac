@@ -1,0 +1,13 @@
+---
+- include_vars: "{{ playbook_dir }}/../inventory/group_vars/secret_vault.yml"
+  tags: always
+
+- import_tasks: cleanup_thehive.yml
+  tags: [cleanup, cleanup_thehive]
+  when: remove_legacy_thehive | bool
+
+- import_tasks: docker.yml
+  tags: docker
+
+- import_tasks: install.yml
+  tags: install

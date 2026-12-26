@@ -1,0 +1,27 @@
+---
+# DFIR-IRIS deployment settings
+iris_version: "v2.4.29"
+iris_repo_url: "https://github.com/dfir-iris/iris-web.git"
+iris_install_dir: "/opt/iris"
+iris_src_dir: "/opt/iris/iris-web"
+
+# Network / TLS
+iris_hostname: "{{ hostvars['SOC-01-SRV']['ansible_host'] }}"
+iris_fqdn: "soc-01-srv.{{ domain_name }}"
+iris_https_port: 443
+iris_cert_filename: "iris_lab_cert.pem"
+iris_key_filename: "iris_lab_key.pem"
+iris_cert_days: 825
+iris_cert_san: "IP:{{ iris_hostname }},DNS:{{ iris_fqdn }},DNS:localhost,IP:127.0.0.1"
+
+# Bootstrap administrator (credentials live in secret_vault.yml;
+# only applied by IRIS on its very first boot)
+iris_adm_username: "soc-manager"
+iris_adm_email: "soc-manager@{{ domain_name }}"
+iris_organisation_name: "{{ company_name }}"
+# Default customer created by IRIS; used by the Wazuh integration
+iris_customer_id: 1
+
+# In-place migration cleanup of the legacy TheHive stack
+remove_legacy_thehive: true
+remove_legacy_elastic_thehive_entries: true
