@@ -41,12 +41,20 @@
       - "subjectAltName={{ iris_cert_san }}"
     creates: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
 
-- name: Restrict permissions on IRIS TLS private key
+- name: Set permissions on IRIS TLS key for nginx container user (www-data, uid/gid 33)
   ansible.builtin.file:
     path: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_key_filename }}"
-    owner: root
-    group: root
-    mode: "0600"
+    owner: 0
+    group: 33
+    mode: "0640"
+  register: iris_tls_permissions
+
+- name: Set permissions on IRIS TLS certificate
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+    owner: 0
+    group: 33
+    mode: "0644"
 
 - name: Render DFIR-IRIS environment file
   ansible.builtin.template:
@@ -74,6 +82,13 @@
     'Created' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
     'Recreated' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
     iris_env_file.changed
+
+- name: Restart nginx after TLS permission change
+  ansible.builtin.command:
+    cmd: docker compose restart nginx
+    chdir: "{{ iris_src_dir }}"
+  when: iris_tls_permissions.changed
+  changed_when: true
 
 - name: Wait for DFIR-IRIS API to accept the admin API key
   ansible.builtin.uri:
