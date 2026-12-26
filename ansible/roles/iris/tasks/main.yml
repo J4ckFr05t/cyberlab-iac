@@ -1,4 +1,21 @@
 ---
+- name: Ensure any missing DFIR-IRIS secrets exist in secret_vault.yml
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../scripts/ensure_iris_vault_secrets.py"
+      - --vault
+      - "{{ playbook_dir }}/../inventory/group_vars/secret_vault.yml"
+      - --vault-pass
+      - "{{ playbook_dir }}/../.vault_pass"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  register: iris_vault_sync
+  changed_when: "'Added ' in (iris_vault_sync.stdout | default(''))"
+  tags: always
+
 - include_vars: "{{ playbook_dir }}/../inventory/group_vars/secret_vault.yml"
   tags: always
 
