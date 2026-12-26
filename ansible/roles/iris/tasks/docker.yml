@@ -10,6 +10,7 @@
       - python3-pip
     state: present
     update_cache: true
+    lock_timeout: 600
 
 - name: Ensure Docker apt keyring directory exists
   ansible.builtin.file:
@@ -31,7 +32,7 @@
       https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
     filename: docker
     state: present
-    update_cache: true
+    update_cache: false
 
 - name: Install Docker Engine and Compose plugin
   ansible.builtin.apt:
@@ -42,6 +43,8 @@
       - docker-buildx-plugin
       - docker-compose-plugin
     state: present
+    update_cache: true
+    lock_timeout: 600
 
 - name: Configure Docker daemon log rotation
   ansible.builtin.copy:

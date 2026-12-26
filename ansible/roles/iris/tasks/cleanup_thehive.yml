@@ -22,6 +22,7 @@
     state: absent
     purge: true
     dpkg_options: "force-confdef,force-confold"
+    lock_timeout: 600
   environment:
     DEBIAN_FRONTEND: noninteractive
   register: iris_purge_legacy
