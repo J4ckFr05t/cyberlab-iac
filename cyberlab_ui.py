@@ -2620,35 +2620,35 @@ def page_ansible_secrets():
             section("windows / active directory")
             c1, c2 = st.columns(2)
             with c1:
-                win_username = st.text_input("Admin Username", value=defaults.get("win_username", "Administrator"))
-                win_password = st.text_input("Admin Password", type="password", value=defaults.get("win_password", ""))
+                win_username = st.text_input("Admin Username", value=defaults.get("win_username", "Administrator"), key="vault_win_username")
+                win_password = st.text_input("Admin Password", type="password", value=defaults.get("win_password", ""), key="vault_win_password")
             with c2:
-                dsrm_password = st.text_input("DSRM Password", type="password", value=defaults.get("dsrm_password", ""))
+                dsrm_password = st.text_input("DSRM Password", type="password", value=defaults.get("dsrm_password", ""), key="vault_dsrm_password")
             section("domain users")
             c1, c2 = st.columns(2)
             with c1:
-                dave_password = st.text_input("Dave Password", type="password", value=defaults.get("dave_password", ""))
+                dave_password = st.text_input("Dave Password", type="password", value=defaults.get("dave_password", ""), key="vault_dave_password")
             with c2:
-                sophia_password = st.text_input("Sophia Password", type="password", value=defaults.get("sophia_password", ""))
+                sophia_password = st.text_input("Sophia Password", type="password", value=defaults.get("sophia_password", ""), key="vault_sophia_password")
             section("elk stack")
-            elastic_password = st.text_input("Elastic Password", type="password", value=defaults.get("elastic_custom_password", ""))
+            elastic_password = st.text_input("Elastic Password", type="password", value=defaults.get("elastic_custom_password", ""), key="vault_elastic_password")
             section("wazuh")
             c1, c2 = st.columns(2)
             with c1:
-                wazuh_api_pw = st.text_input("API Password", type="password", value=defaults.get("wazuh_api_password", ""))
+                wazuh_api_pw = st.text_input("API Password", type="password", value=defaults.get("wazuh_api_password", ""), key="vault_wazuh_api_password")
             with c2:
-                wazuh_admin_pw = st.text_input("Admin Password", type="password", key="wazuh_adm", value=defaults.get("wazuh_admin_password", ""))
+                wazuh_admin_pw = st.text_input("Admin Password", type="password", key="vault_wazuh_admin_password", value=defaults.get("wazuh_admin_password", ""))
             section("dfir-iris")
             c1, c2 = st.columns(2)
             with c1:
-                iris_admin_user = st.text_input("Admin Username", value=default_iris_username)
-                iris_admin_pw = st.text_input("Admin Password", type="password", value=defaults.get("iris_adm_password", ""))
-                iris_secret_key = st.text_input("App Secret Key", type="password", value=defaults.get("iris_secret_key", ""))
-                postgres_password = st.text_input("Postgres Password", type="password", value=defaults.get("postgres_password", ""))
+                iris_admin_user = st.text_input("Admin Username", value=default_iris_username, key="vault_iris_admin_username")
+                iris_admin_pw = st.text_input("Admin Password", type="password", value=defaults.get("iris_adm_password", ""), key="vault_iris_admin_password")
+                iris_secret_key = st.text_input("App Secret Key", type="password", value=defaults.get("iris_secret_key", ""), key="vault_iris_secret_key")
+                postgres_password = st.text_input("Postgres Password", type="password", value=defaults.get("postgres_password", ""), key="vault_iris_postgres_password")
             with c2:
-                iris_admin_email = st.text_input("Admin Email", value=default_iris_email)
-                iris_password_salt = st.text_input("Password Salt", type="password", value=defaults.get("iris_security_password_salt", ""))
-                postgres_admin_password = st.text_input("Postgres Admin Password", type="password", value=defaults.get("postgres_admin_password", ""))
+                iris_admin_email = st.text_input("Admin Email", value=default_iris_email, key="vault_iris_admin_email")
+                iris_password_salt = st.text_input("Password Salt", type="password", value=defaults.get("iris_security_password_salt", ""), key="vault_iris_password_salt")
+                postgres_admin_password = st.text_input("Postgres Admin Password", type="password", value=defaults.get("postgres_admin_password", ""), key="vault_iris_postgres_admin_password")
 
             if st.form_submit_button("Encrypt & Save", type="primary", use_container_width=True):
                 iris_username = iris_admin_user.strip() or "soc-manager"
@@ -2698,7 +2698,7 @@ def page_ansible_secrets():
         exists = file_exists(vault_pass_path)
         st.markdown(f'<div class="status-grid">{status_card(".vault_pass", "found" if exists else "missing", "ok-status" if exists else "warn")}</div>', unsafe_allow_html=True)
         with st.form("vault_pass_form"):
-            vault_pw = st.text_input("Vault Password", type="password")
+            vault_pw = st.text_input("Vault Password", type="password", key="vault_pass_value")
             if st.form_submit_button("Save", type="primary", use_container_width=True):
                 if not vault_pw:
                     st.error("Password cannot be empty.")
