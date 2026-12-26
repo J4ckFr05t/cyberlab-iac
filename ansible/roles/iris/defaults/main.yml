@@ -14,8 +14,9 @@ iris_key_filename: "iris_lab_key.pem"
 iris_cert_days: 825
 iris_cert_san: "IP:{{ iris_hostname }},DNS:{{ iris_fqdn }},DNS:localhost,IP:127.0.0.1"
 
-# Bootstrap administrator (credentials live in secret_vault.yml;
-# only applied by IRIS on its very first boot)
+# Administrator account (username/email may be set in secret_vault.yml or
+# group_vars/all.yml; password and API key live in secret_vault.yml).
+# setup_iris.yml reconciles the account in the IRIS database on every run.
 iris_adm_username: "soc-manager"
 iris_adm_email: "soc-manager@{{ domain_name }}"
 iris_organisation_name: "{{ company_name }}"

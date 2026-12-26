@@ -56,6 +56,64 @@
     group: 33
     mode: "0644"
 
+- name: Check for existing DFIR-IRIS environment file
+  ansible.builtin.stat:
+    path: "{{ iris_src_dir }}/.env"
+  register: iris_env_existing
+
+- name: Read previous DFIR-IRIS administrator identity
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -E
+      - '^IRIS_ADM_(USERNAME|EMAIL)='
+      - "{{ iris_src_dir }}/.env"
+  register: iris_previous_env_identity
+  changed_when: false
+  failed_when: false
+  when: iris_env_existing.stat.exists
+
+- name: Record previous DFIR-IRIS administrator identity
+  ansible.builtin.set_fact:
+    iris_env_previous_username: "{{ iris_previous_lines | select('match', '^IRIS_ADM_USERNAME=') | map('regex_replace', '^IRIS_ADM_USERNAME=', '') | first | default('', true) }}"
+    iris_env_previous_email: "{{ iris_previous_lines | select('match', '^IRIS_ADM_EMAIL=') | map('regex_replace', '^IRIS_ADM_EMAIL=', '') | first | default('', true) }}"
+  vars:
+    iris_previous_lines: "{{ (iris_previous_env_identity.stdout | default('')).splitlines() }}"
+
+- name: Check whether DFIR-IRIS app container is running
+  ansible.builtin.command:
+    cmd: docker compose ps -q app
+    chdir: "{{ iris_src_dir }}"
+  register: iris_app_container
+  changed_when: false
+
+- name: Reconcile DFIR-IRIS administrator identity before environment update
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - app
+      - python
+      - -c
+      - "{{ lookup('file', playbook_dir ~ '/../roles/iris/files/reconcile_admin.py') }}"
+    chdir: "{{ iris_src_dir }}"
+    stdin: "{{ iris_identity_payload | to_json }}"
+    stdin_add_newline: true
+  vars:
+    iris_identity_payload:
+      mode: identity
+      username: "{{ iris_adm_username }}"
+      email: "{{ iris_adm_email }}"
+      old_username: "{{ iris_env_previous_username }}"
+      old_email: "{{ iris_env_previous_email }}"
+  register: iris_admin_identity_reconcile
+  changed_when: "'\"changed\": true' in (iris_admin_identity_reconcile.stdout | default(''))"
+  when:
+    - iris_env_existing.stat.exists
+    - iris_app_container.stdout | default('') | trim | length > 0
+
 - name: Render DFIR-IRIS environment file
   ansible.builtin.template:
     src: env.j2
@@ -90,6 +148,51 @@
   when: iris_tls_permissions.changed
   changed_when: true
 
+- name: Wait for DFIR-IRIS web interface to become ready
+  ansible.builtin.uri:
+    url: "https://localhost:{{ iris_https_port }}/api/ping"
+    method: GET
+    validate_certs: false
+    status_code: 401
+  register: iris_web_ready
+  until: iris_web_ready.status == 401
+  retries: 90
+  delay: 10
+
+- name: Reconcile DFIR-IRIS administrator account with vault values
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - app
+      - python
+      - -c
+      - "{{ lookup('file', playbook_dir ~ '/../roles/iris/files/reconcile_admin.py') }}"
+    chdir: "{{ iris_src_dir }}"
+    stdin: "{}"
+    stdin_add_newline: true
+  register: iris_admin_reconcile
+  changed_when: "'\"changed\": true' in (iris_admin_reconcile.stdout | default(''))"
+
+- name: Parse DFIR-IRIS administrator reconciliation result
+  ansible.builtin.set_fact:
+    iris_admin_reconcile_result: "{{ (iris_admin_result_line | split('=', 1))[1] | from_json }}"
+  vars:
+    iris_admin_result_line: >-
+      {{ iris_admin_reconcile.stdout_lines
+         | select('match', '^IRIS_ADMIN_RESULT=')
+         | list | last | default('IRIS_ADMIN_RESULT={}') }}
+  when: iris_admin_reconcile.stdout_lines is defined
+
+- name: Warn when IRIS administrator API key changed
+  ansible.builtin.debug:
+    msg: >-
+      The DFIR-IRIS administrator API key changed in the database. Re-run
+      wazuh_iris_integration.yml so XDR-01-SRV uses the new API key.
+  when: (iris_admin_reconcile_result | default({})).api_key_changed | default(false)
+
 - name: Wait for DFIR-IRIS API to accept the admin API key
   ansible.builtin.uri:
     url: "https://localhost:{{ iris_https_port }}/api/ping"
@@ -108,5 +211,6 @@
   ansible.builtin.debug:
     msg:
       - "DFIR-IRIS is available at https://{{ iris_hostname }}"
-      - "Admin user: {{ iris_adm_username }} (password in secret_vault.yml as iris_adm_password)"
+      - "Admin user: {{ (iris_admin_reconcile_result | default({})).username | default(iris_adm_username) }} (password and API key in secret_vault.yml)"
+      - "Admin account changes this run: {{ (iris_admin_reconcile_result | default({})).changes | default([]) | join(', ') or 'none' }}"
       - "Default customer: IrisInitialClient (id {{ iris_customer_id }})"

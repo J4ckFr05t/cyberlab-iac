@@ -22,8 +22,12 @@
 - name: Verify required DFIR-IRIS secrets are present in secret_vault.yml
   ansible.builtin.assert:
     that:
+      - iris_adm_username | default('') | length > 0
+      - iris_adm_email | default('') | length > 0
       - iris_adm_password is defined
+      - iris_adm_password | length > 0
       - iris_adm_api_key is defined
+      - iris_adm_api_key | length > 0
       - iris_secret_key is defined
       - iris_security_password_salt is defined
       - postgres_password is defined

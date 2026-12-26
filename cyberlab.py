@@ -315,6 +315,15 @@ class CyberLabManager:
 
             company_name = input("Enter Organization/Company Name (default: FrostSec Corp): ").strip() or "FrostSec Corp"
 
+            iris_default_username = "soc-manager"
+            iris_adm_username = input(
+                f"DFIR-IRIS Admin Username (default: {iris_default_username}): "
+            ).strip() or iris_default_username
+            iris_default_email = f"{iris_adm_username}@{domain_name}"
+            iris_adm_email = input(
+                f"DFIR-IRIS Admin Email (default: {iris_default_email}): "
+            ).strip() or iris_default_email
+
             print("Enter DNS Forwarders (press Enter after each, empty line to finish):")
             dns_forwarders = []
             while True:
@@ -334,8 +343,8 @@ class CyberLabManager:
                 'domain_netbios_name': domain_netbios_name,
                 'company_name': company_name,
                 'dns_forwarders': dns_forwarders,
-                'iris_adm_username': 'soc-manager',
-                'iris_adm_email': f'soc-manager@{domain_name}',
+                'iris_adm_username': iris_adm_username,
+                'iris_adm_email': iris_adm_email,
             }
             yaml_content = (
                 "---\n"
@@ -459,9 +468,30 @@ ansible_become_method: runas
             wazuh_api_password = input("Wazuh API Password: ").strip()
             wazuh_admin_password = input("Wazuh Admin Password: ").strip()
 
-            # Generate DFIR-IRIS secrets (also viewable in the vault/UI)
+            # Collect DFIR-IRIS administrator identity and secrets
+            domain_name = "frostsec.corp"
+            try:
+                with open(os.path.join(self.ansible_dir, 'inventory', 'group_vars', 'all.yml')) as f:
+                    domain_name = (yaml.safe_load(f) or {}).get('domain_name', domain_name)
+            except Exception:
+                pass
+            iris_default_username = "soc-manager"
+            iris_adm_username = input(
+                f"DFIR-IRIS Admin Username (default: {iris_default_username}): "
+            ).strip() or iris_default_username
+            iris_default_email = f"{iris_adm_username}@{domain_name}"
+            iris_adm_email = input(
+                f"DFIR-IRIS Admin Email (default: {iris_default_email}): "
+            ).strip() or iris_default_email
+            iris_adm_password = input(
+                "DFIR-IRIS Admin Password (leave blank to auto-generate): "
+            ).strip() or generate_iris_password()
+
+            # Generate remaining DFIR-IRIS secrets (also viewable in the vault/UI)
             iris_secrets = {
-                'iris_adm_password': generate_iris_password(),
+                'iris_adm_username': iris_adm_username,
+                'iris_adm_email': iris_adm_email,
+                'iris_adm_password': iris_adm_password,
                 'iris_adm_api_key': secrets.token_urlsafe(48),
                 'iris_secret_key': generate_alnum_secret(64),
                 'iris_security_password_salt': generate_alnum_secret(64),
@@ -514,7 +544,7 @@ ansible_become_method: runas
                 
                 self.print_status(f"Created encrypted {os.path.basename(vault_path)}", "SUCCESS")
                 self.print_status(
-                    "DFIR-IRIS admin account 'soc-manager' and API key generated; "
+                    f"DFIR-IRIS admin account '{iris_adm_username}' and API key configured; "
                     "view iris_adm_password / iris_adm_api_key in the vault.",
                     "INFO",
                 )

@@ -2565,6 +2565,8 @@ def page_ansible_secrets():
                         "ELK Stack": ["elastic_custom_password"],
                         "Wazuh": ["wazuh_api_password", "wazuh_admin_password"],
                         "DFIR-IRIS": [
+                            "iris_adm_username",
+                            "iris_adm_email",
                             "iris_adm_password",
                             "iris_adm_api_key",
                             "iris_secret_key",
@@ -2597,6 +2599,23 @@ def page_ansible_secrets():
         if file_exists(vault_path) and file_exists(vault_pass_path):
             defaults = _decrypt_vault(vault_path, vault_pass_path) or {}
 
+        default_iris_username = "soc-manager"
+        default_iris_domain = "frostsec.corp"
+        all_yml_path = os.path.join(ANSIBLE_DIR, "inventory", "group_vars", "all.yml")
+        if file_exists(all_yml_path):
+            try:
+                with open(all_yml_path) as f:
+                    all_vars = yaml.safe_load(f) or {}
+                default_iris_username = all_vars.get("iris_adm_username", default_iris_username)
+                if all_vars.get("domain_name"):
+                    default_iris_domain = all_vars["domain_name"]
+            except Exception:
+                pass
+        default_iris_username = defaults.get("iris_adm_username", default_iris_username)
+        default_iris_email = defaults.get(
+            "iris_adm_email", f"{default_iris_username}@{default_iris_domain}"
+        )
+
         with st.form("vault_form"):
             section("windows / active directory")
             c1, c2 = st.columns(2)
@@ -2622,18 +2641,23 @@ def page_ansible_secrets():
             section("dfir-iris")
             c1, c2 = st.columns(2)
             with c1:
-                iris_admin_pw = st.text_input("Admin Password (soc-manager)", type="password", value=defaults.get("iris_adm_password", ""))
+                iris_admin_user = st.text_input("Admin Username", value=default_iris_username)
+                iris_admin_pw = st.text_input("Admin Password", type="password", value=defaults.get("iris_adm_password", ""))
                 iris_secret_key = st.text_input("App Secret Key", type="password", value=defaults.get("iris_secret_key", ""))
                 postgres_password = st.text_input("Postgres Password", type="password", value=defaults.get("postgres_password", ""))
             with c2:
-                iris_api_key = st.text_input("Admin API Key (Wazuh)", type="password", value=defaults.get("iris_adm_api_key", ""))
+                iris_admin_email = st.text_input("Admin Email", value=default_iris_email)
                 iris_password_salt = st.text_input("Password Salt", type="password", value=defaults.get("iris_security_password_salt", ""))
                 postgres_admin_password = st.text_input("Postgres Admin Password", type="password", value=defaults.get("postgres_admin_password", ""))
 
             if st.form_submit_button("Encrypt & Save", type="primary", use_container_width=True):
+                iris_username = iris_admin_user.strip() or "soc-manager"
                 iris_fields = {
+                    "iris_adm_username": iris_username,
+                    "iris_adm_email": iris_admin_email.strip() or f"{iris_username}@{default_iris_domain}",
                     "iris_adm_password": iris_admin_pw.strip() or _generate_iris_password(),
-                    "iris_adm_api_key": iris_api_key.strip() or secrets.token_urlsafe(48),
+                    # Managed automatically for the Wazuh integration; not user-editable.
+                    "iris_adm_api_key": defaults.get("iris_adm_api_key") or secrets.token_urlsafe(48),
                     "iris_secret_key": iris_secret_key.strip() or _generate_iris_secret(64),
                     "iris_security_password_salt": iris_password_salt.strip() or _generate_iris_secret(64),
                     "postgres_password": postgres_password.strip() or _generate_iris_secret(40),
