@@ -1,0 +1,6 @@
+---
+- name: Setup DFIR-IRIS
+  hosts: iris
+  become: true
+  roles:
+    - iris

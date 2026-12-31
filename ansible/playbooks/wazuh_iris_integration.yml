@@ -1,0 +1,12 @@
+---
+- name: Setup Wazuh-IRIS Integration
+  hosts: XDR-01-SRV
+  become: yes
+  gather_facts: yes
+
+  vars_files:
+    # User must ensure this file exists and contains iris_adm_api_key
+    - ../inventory/group_vars/secret_vault.yml
+
+  roles:
+    - wazuh_iris_integration

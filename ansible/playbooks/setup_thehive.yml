@@ -1,7 +1,0 @@
----
-- name: Setup TheHive
-  hosts: thehive
-  become: true
-  roles:
-    - thehive
-

@@ -22,8 +22,8 @@ ansible/
 │   ├── enroll_elastic_agents.yml# Elastic Agent enrollment
 │   ├── setup_wazuh.yml          # Wazuh Manager setup
 │   ├── enroll_wazuh_agents.yml  # Wazuh Agent enrollment
-│    ├── setup_thehive.yml        # TheHive Setup & SOC Manager config
-    ├── wazuh_thehive_integration.yml # Wazuh-TheHive Integration
+│    ├── setup_iris.yml           # DFIR-IRIS setup on SOC-01-SRV
+    ├── wazuh_iris_integration.yml # Wazuh-IRIS Integration
     ├── suricata_setup.yml       # Suricata Setup on SOC-01-SRV
     └── check_connectivity.yml   # Connectivity test
 └── README.md                    # This file
@@ -76,6 +76,16 @@ elastic_custom_password: YourElasticPassword
 # Wazuh
 wazuh_api_password: YourWazuhApiPassword
 wazuh_admin_password: YourWazuhAdminPassword
+
+# DFIR-IRIS (admin username/email/password; API key is auto-generated and
+# managed by setup_iris.yml — no need to set it manually)
+iris_adm_username: YourIrisAdminUsername
+iris_adm_email: your-iris-admin@example.com
+iris_adm_password: YourIrisAdminPassword
+iris_secret_key: YourIrisSecretKey
+iris_security_password_salt: YourIrisPasswordSalt
+postgres_password: YourIrisPostgresPassword
+postgres_admin_password: YourIrisPostgresAdminPassword
 ```
 
 ### 3. Vault Password File
@@ -140,18 +150,18 @@ Installs Wazuh Agent on endpoints and enrolls them with the Wazuh Manager.
 ansible-playbook -i inventory/hosts.ini playbooks/enroll_wazuh_agents.yml
 ```
 
-### 8. Setup TheHive (`setup_thehive.yml`)
-Deploys TheHive, creates the "FrostSec Corp" organization, and the SOC Manager user/API Key.
+### 8. Setup DFIR-IRIS (`setup_iris.yml`)
+Removes the legacy TheHive/Cassandra stack, installs Docker, and deploys DFIR-IRIS v2.4.29 on `SOC-01-SRV` with a self-signed TLS certificate on port 443. The administrator username/email (`iris_adm_username` / `iris_adm_email`, set in the vault or `group_vars/all.yml`), password (`iris_adm_password`), and API key (`iris_adm_api_key`) come from `secret_vault.yml`. Re-running the playbook reconciles the existing IRIS administrator account to those values; if the API key changes, re-run `wazuh_iris_integration.yml`.
 
 ```bash
-ansible-playbook -i inventory/hosts.ini playbooks/setup_thehive.yml
+ansible-playbook -i inventory/hosts.ini playbooks/setup_iris.yml
 ```
 
-### 9. Wazuh-TheHive Integration (`wazuh_thehive_integration.yml`)
-Configures Wazuh to send alerts to TheHive using the `custom-w2thive` script.
+### 9. Wazuh-IRIS Integration (`wazuh_iris_integration.yml`)
+Configures Wazuh to send alerts (rule level >= 7) to DFIR-IRIS using the `custom-wazuh_iris` script (POST to `https://172.16.10.240/alerts/add`).
 
 ```bash
-ansible-playbook -i inventory/hosts.ini playbooks/wazuh_thehive_integration.yml
+ansible-playbook -i inventory/hosts.ini playbooks/wazuh_iris_integration.yml
 ```
 
 ### 10. Setup Suricata (`suricata_setup.yml`)

@@ -14,6 +14,8 @@ import json
 import shutil
 import tempfile
 import time
+import secrets
+import string
 from datetime import timedelta
 
 try:
@@ -56,7 +58,7 @@ TOPO_VM_ROLES = {
     SIEM_VM: "Elasticsearch SIEM",
     FLEET_VM: "Elastic Fleet Server",
     XDR_VM: "Wazuh Manager · XDR",
-    "SOC-01-SRV": "SOC · TheHive",
+    "SOC-01-SRV": "SOC · DFIR-IRIS",
     "LIN-01-WS": "Linux Workstation",
     "WIN-01-WS": "Windows Workstation",
 }
@@ -80,8 +82,8 @@ PLAYBOOKS = [
     ("enroll_elastic_agents.yml", "Enroll Elastic Agents", "#d2a8ff"),
     ("setup_wazuh.yml", "Wazuh Manager Setup", "#f0883e"),
     ("enroll_wazuh_agents.yml", "Enroll Wazuh Agents", "#f0883e"),
-    ("setup_thehive.yml", "TheHive & SOC Manager", "#f778ba"),
-    ("wazuh_thehive_integration.yml", "Wazuh-TheHive Integration", "#f778ba"),
+    ("setup_iris.yml", "DFIR-IRIS", "#f778ba"),
+    ("wazuh_iris_integration.yml", "Wazuh-IRIS Integration", "#f778ba"),
     ("suricata_setup.yml", "Suricata IDS on SOC-01", "#ff7b72"),
     ("setup_paperclip.yml", "Paperclip on AISOC-01", "#79c0ff"),
 ]
@@ -2504,6 +2506,22 @@ def page_vm_editor():
         st.rerun()
 
 
+def _generate_iris_secret(length: int = 64) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def _generate_iris_password(length: int = 24) -> str:
+    alphabet = string.ascii_letters + string.digits + "!@#%^*-_=+"
+    while True:
+        password = "".join(secrets.choice(alphabet) for _ in range(length))
+        if (any(c.islower() for c in password)
+                and any(c.isupper() for c in password)
+                and any(c.isdigit() for c in password)
+                and any(c in "!@#%^*-_=+" for c in password)):
+            return password
+
+
 def _decrypt_vault(vault_path: str, vault_pass_path: str) -> dict | None:
     cmd = f'ansible-vault view --vault-password-file "{vault_pass_path}" "{vault_path}"'
     result = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=ANSIBLE_DIR, env=subprocess_env())
@@ -2546,6 +2564,16 @@ def page_ansible_secrets():
                         "Domain Users": ["dave_password", "sophia_password"],
                         "ELK Stack": ["elastic_custom_password"],
                         "Wazuh": ["wazuh_api_password", "wazuh_admin_password"],
+                        "DFIR-IRIS": [
+                            "iris_adm_username",
+                            "iris_adm_email",
+                            "iris_adm_password",
+                            "iris_adm_api_key",
+                            "iris_secret_key",
+                            "iris_security_password_salt",
+                            "postgres_password",
+                            "postgres_admin_password",
+                        ],
                     }
                     for gname, fields in groups.items():
                         section(gname)
@@ -2571,37 +2599,82 @@ def page_ansible_secrets():
         if file_exists(vault_path) and file_exists(vault_pass_path):
             defaults = _decrypt_vault(vault_path, vault_pass_path) or {}
 
+        default_iris_username = "soc-manager"
+        default_iris_domain = "frostsec.corp"
+        all_yml_path = os.path.join(ANSIBLE_DIR, "inventory", "group_vars", "all.yml")
+        if file_exists(all_yml_path):
+            try:
+                with open(all_yml_path) as f:
+                    all_vars = yaml.safe_load(f) or {}
+                default_iris_username = all_vars.get("iris_adm_username", default_iris_username)
+                if all_vars.get("domain_name"):
+                    default_iris_domain = all_vars["domain_name"]
+            except Exception:
+                pass
+        default_iris_username = defaults.get("iris_adm_username", default_iris_username)
+        default_iris_email = defaults.get(
+            "iris_adm_email", f"{default_iris_username}@{default_iris_domain}"
+        )
+
         with st.form("vault_form"):
             section("windows / active directory")
             c1, c2 = st.columns(2)
             with c1:
-                win_username = st.text_input("Admin Username", value=defaults.get("win_username", "Administrator"))
-                win_password = st.text_input("Admin Password", type="password", value=defaults.get("win_password", ""))
+                win_username = st.text_input("Admin Username", value=defaults.get("win_username", "Administrator"), key="vault_win_username")
+                win_password = st.text_input("Admin Password", type="password", value=defaults.get("win_password", ""), key="vault_win_password")
             with c2:
-                dsrm_password = st.text_input("DSRM Password", type="password", value=defaults.get("dsrm_password", ""))
+                dsrm_password = st.text_input("DSRM Password", type="password", value=defaults.get("dsrm_password", ""), key="vault_dsrm_password")
             section("domain users")
             c1, c2 = st.columns(2)
             with c1:
-                dave_password = st.text_input("Dave Password", type="password", value=defaults.get("dave_password", ""))
+                dave_password = st.text_input("Dave Password", type="password", value=defaults.get("dave_password", ""), key="vault_dave_password")
             with c2:
-                sophia_password = st.text_input("Sophia Password", type="password", value=defaults.get("sophia_password", ""))
+                sophia_password = st.text_input("Sophia Password", type="password", value=defaults.get("sophia_password", ""), key="vault_sophia_password")
             section("elk stack")
-            elastic_password = st.text_input("Elastic Password", type="password", value=defaults.get("elastic_custom_password", ""))
+            elastic_password = st.text_input("Elastic Password", type="password", value=defaults.get("elastic_custom_password", ""), key="vault_elastic_password")
             section("wazuh")
             c1, c2 = st.columns(2)
             with c1:
-                wazuh_api_pw = st.text_input("API Password", type="password", value=defaults.get("wazuh_api_password", ""))
+                wazuh_api_pw = st.text_input("API Password", type="password", value=defaults.get("wazuh_api_password", ""), key="vault_wazuh_api_password")
             with c2:
-                wazuh_admin_pw = st.text_input("Admin Password", type="password", key="wazuh_adm", value=defaults.get("wazuh_admin_password", ""))
+                wazuh_admin_pw = st.text_input("Admin Password", type="password", key="vault_wazuh_admin_password", value=defaults.get("wazuh_admin_password", ""))
+            section("dfir-iris")
+            c1, c2 = st.columns(2)
+            with c1:
+                iris_admin_user = st.text_input("Admin Username", value=default_iris_username, key="vault_iris_admin_username")
+                iris_admin_pw = st.text_input("Admin Password", type="password", value=defaults.get("iris_adm_password", ""), key="vault_iris_admin_password")
+                iris_secret_key = st.text_input("App Secret Key", type="password", value=defaults.get("iris_secret_key", ""), key="vault_iris_secret_key")
+                postgres_password = st.text_input("Postgres Password", type="password", value=defaults.get("postgres_password", ""), key="vault_iris_postgres_password")
+            with c2:
+                iris_admin_email = st.text_input("Admin Email", value=default_iris_email, key="vault_iris_admin_email")
+                iris_password_salt = st.text_input("Password Salt", type="password", value=defaults.get("iris_security_password_salt", ""), key="vault_iris_password_salt")
+                postgres_admin_password = st.text_input("Postgres Admin Password", type="password", value=defaults.get("postgres_admin_password", ""), key="vault_iris_postgres_admin_password")
 
             if st.form_submit_button("Encrypt & Save", type="primary", use_container_width=True):
-                vault_content = (
-                    f"---\nwin_username: {win_username}\nwin_password: {win_password}\n\n"
-                    f"dsrm_password: {dsrm_password}\n\n"
-                    f"dave_password: {dave_password}\nsophia_password: {sophia_password}\n\n"
-                    f"elastic_custom_password: {elastic_password}\n\n"
-                    f"wazuh_api_password: {wazuh_api_pw}\nwazuh_admin_password: {wazuh_admin_pw}\n"
-                )
+                iris_username = iris_admin_user.strip() or "soc-manager"
+                iris_fields = {
+                    "iris_adm_username": iris_username,
+                    "iris_adm_email": iris_admin_email.strip() or f"{iris_username}@{default_iris_domain}",
+                    "iris_adm_password": iris_admin_pw.strip() or _generate_iris_password(),
+                    # Managed automatically for the Wazuh integration; not user-editable.
+                    "iris_adm_api_key": defaults.get("iris_adm_api_key") or secrets.token_urlsafe(48),
+                    "iris_secret_key": iris_secret_key.strip() or _generate_iris_secret(64),
+                    "iris_security_password_salt": iris_password_salt.strip() or _generate_iris_secret(64),
+                    "postgres_password": postgres_password.strip() or _generate_iris_secret(40),
+                    "postgres_admin_password": postgres_admin_password.strip() or _generate_iris_secret(40),
+                }
+                vault_data = {
+                    "win_username": win_username,
+                    "win_password": win_password,
+                    "dsrm_password": dsrm_password,
+                    "dave_password": dave_password,
+                    "sophia_password": sophia_password,
+                    "elastic_custom_password": elastic_password,
+                    "wazuh_api_password": wazuh_api_pw,
+                    "wazuh_admin_password": wazuh_admin_pw,
+                    **iris_fields,
+                }
+                vault_content = "---\n" + yaml.safe_dump(vault_data, sort_keys=False, default_flow_style=False)
                 with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".yml") as tmp:
                     tmp.write(vault_content)
                     tmp_path = tmp.name
@@ -2625,7 +2698,7 @@ def page_ansible_secrets():
         exists = file_exists(vault_pass_path)
         st.markdown(f'<div class="status-grid">{status_card(".vault_pass", "found" if exists else "missing", "ok-status" if exists else "warn")}</div>', unsafe_allow_html=True)
         with st.form("vault_pass_form"):
-            vault_pw = st.text_input("Vault Password", type="password")
+            vault_pw = st.text_input("Vault Password", type="password", key="vault_pass_value")
             if st.form_submit_button("Save", type="primary", use_container_width=True):
                 if not vault_pw:
                     st.error("Password cannot be empty.")

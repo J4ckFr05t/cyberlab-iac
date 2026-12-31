@@ -341,7 +341,7 @@
         "disks": [
             {
                 "slot": "scsi0",
-                "size": "32G",
+                "size": "64G",
                 "type": "disk",
                 "storage": "Internal",
                 "discard": true,

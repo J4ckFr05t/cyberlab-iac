@@ -1,0 +1,84 @@
+---
+# In-place migration: remove the legacy TheHive / Cassandra / Corretto stack
+# from SOC-01-SRV while keeping the Wazuh agent, Elastic agent, Suricata and
+# domain join intact.
+
+- name: Stop and disable legacy TheHive and Cassandra services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - thehive
+    - cassandra
+  failed_when: false
+
+- name: Purge legacy TheHive, Cassandra and Corretto packages
+  ansible.builtin.apt:
+    name:
+      - thehive
+      - cassandra
+      - java-11-amazon-corretto-jdk
+    state: absent
+    purge: true
+    dpkg_options: "force-confdef,force-confold"
+    lock_timeout: 600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: iris_purge_legacy
+  failed_when: false
+
+- name: Remove legacy TheHive and Cassandra files, keys and repositories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/thehive
+    - /etc/default/thehive
+    - /opt/thp
+    - /var/lib/cassandra
+    - /var/lib/thehive
+    - /var/log/cassandra
+    - /var/log/thehive
+    - /var/cache/cassandra
+    - /etc/apt/sources.list.d/cassandra.sources.list
+    - /etc/apt/sources.list.d/corretto.sources.list
+    - /usr/share/keyrings/cassandra-archive.gpg
+    - /usr/share/keyrings/corretto.gpg
+    - /tmp/thehive_5.5.14-2_all.deb
+    - /tmp/thehive_5.5.14-2_all.deb.sha256
+    - /tmp/thehive_5.5.14-2_all.deb.asc
+
+- name: Remove TheHive service account from Elasticsearch on SIEM-01-SRV
+  ansible.builtin.uri:
+    url: "https://{{ hostvars['SIEM-01-SRV']['ansible_host'] }}:9200/_security/user/thehive"
+    method: DELETE
+    user: elastic
+    password: "{{ elastic_custom_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    status_code: [200, 404]
+  register: iris_es_user_cleanup
+  failed_when: false
+  changed_when: (iris_es_user_cleanup.status | default(0)) == 200
+  when:
+    - remove_legacy_elastic_thehive_entries | bool
+    - hostvars['SIEM-01-SRV'] is defined
+    - elastic_custom_password is defined
+
+- name: Remove TheHive role from Elasticsearch on SIEM-01-SRV
+  ansible.builtin.uri:
+    url: "https://{{ hostvars['SIEM-01-SRV']['ansible_host'] }}:9200/_security/role/thehive_role"
+    method: DELETE
+    user: elastic
+    password: "{{ elastic_custom_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    status_code: [200, 404]
+  register: iris_es_role_cleanup
+  failed_when: false
+  changed_when: (iris_es_role_cleanup.status | default(0)) == 200
+  when:
+    - remove_legacy_elastic_thehive_entries | bool
+    - hostvars['SIEM-01-SRV'] is defined
+    - elastic_custom_password is defined

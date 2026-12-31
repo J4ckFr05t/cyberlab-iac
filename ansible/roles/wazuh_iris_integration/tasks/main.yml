@@ -1,0 +1,120 @@
+---
+- name: Check Wazuh embedded Python candidates
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ wazuh_python_candidates }}"
+  register: wazuh_python_stats
+
+- name: Select Wazuh embedded Python interpreter
+  ansible.builtin.set_fact:
+    wazuh_python_bin: "{{ (wazuh_python_stats.results | selectattr('stat.exists') | map(attribute='item') | list | first) | default('', true) }}"
+
+- name: Fail when Wazuh embedded Python is missing
+  ansible.builtin.fail:
+    msg: >-
+      Wazuh embedded Python was not found under /var/ossec/framework/python/bin/.
+      Run setup_wazuh.yml on {{ inventory_hostname }} before this integration.
+  when: wazuh_python_bin | length == 0
+
+- name: Check python3 symlink for integration wrapper
+  ansible.builtin.stat:
+    path: /var/ossec/framework/python/bin/python3
+  register: wazuh_python3_link
+
+- name: Create python3 symlink for integration wrapper
+  ansible.builtin.file:
+    src: "{{ wazuh_python_bin | basename }}"
+    dest: /var/ossec/framework/python/bin/python3
+    state: link
+    force: true
+  when:
+    - not wazuh_python3_link.stat.exists
+    - wazuh_python_bin != '/var/ossec/framework/python/bin/python3'
+
+- name: Check whether requests is available in Wazuh embedded Python
+  ansible.builtin.command:
+    argv:
+      - "{{ wazuh_python_bin }}"
+      - -c
+      - "import requests"
+  register: wazuh_requests_check
+  changed_when: false
+  failed_when: false
+
+- name: Install requests into Wazuh embedded Python when missing
+  ansible.builtin.command:
+    argv:
+      - "{{ wazuh_python_bin }}"
+      - -m
+      - pip
+      - install
+      - requests
+  register: wazuh_requests_install
+  changed_when: "'Successfully installed' in (wazuh_requests_install.stdout | default(''))"
+  failed_when: wazuh_requests_install.rc != 0
+  when: wazuh_requests_check.rc != 0
+
+- name: Remove legacy TheHive integration script and wrapper
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /var/ossec/integrations/custom-w2thive
+    - /var/ossec/integrations/custom-w2thive.py
+
+- name: Uninstall legacy thehive4py module from Wazuh embedded Python
+  ansible.builtin.command:
+    argv:
+      - "{{ wazuh_python_bin }}"
+      - -m
+      - pip
+      - uninstall
+      - -y
+      - thehive4py
+  register: wazuh_thehive4py_uninstall
+  changed_when: "'Successfully uninstalled' in (wazuh_thehive4py_uninstall.stdout | default(''))"
+  failed_when: false
+
+- name: Remove legacy TheHive integration block from ossec.conf
+  ansible.builtin.blockinfile:
+    path: /var/ossec/etc/ossec.conf
+    marker: "<!-- {mark} ANSIBLE MANAGED BLOCK: TheHive Integration -->"
+    state: absent
+  notify: Restart wazuh-manager
+
+- name: Deploy custom-wazuh_iris.py integration script
+  ansible.builtin.template:
+    src: custom-wazuh_iris.py.j2
+    dest: /var/ossec/integrations/custom-wazuh_iris.py
+    owner: root
+    group: wazuh
+    mode: "0755"
+
+- name: Deploy custom-wazuh_iris wrapper script
+  ansible.builtin.copy:
+    src: custom-wazuh_iris
+    dest: /var/ossec/integrations/custom-wazuh_iris
+    owner: root
+    group: wazuh
+    mode: "0755"
+
+- name: Configure ossec.conf for IRIS integration
+  ansible.builtin.blockinfile:
+    path: /var/ossec/etc/ossec.conf
+    marker: "<!-- {mark} ANSIBLE MANAGED BLOCK: DFIR-IRIS Integration -->"
+    insertbefore: "</ossec_config>"
+    block: |
+      <integration>
+        <name>custom-wazuh_iris</name>
+        <hook_url>{{ iris_hook_url }}</hook_url>
+        <level>7</level>
+        <api_key>{{ iris_adm_api_key }}</api_key>
+        <alert_format>json</alert_format>
+      </integration>
+  no_log: true
+  notify: Restart wazuh-manager
+
+- name: Ensure wazuh-manager is running
+  ansible.builtin.service:
+    name: wazuh-manager
+    state: started

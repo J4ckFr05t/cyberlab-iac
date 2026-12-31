@@ -1,0 +1,216 @@
+---
+- name: Create IRIS installation directory
+  ansible.builtin.file:
+    path: "{{ iris_install_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Clone DFIR-IRIS repository at pinned release
+  ansible.builtin.git:
+    repo: "{{ iris_repo_url }}"
+    dest: "{{ iris_src_dir }}"
+    version: "{{ iris_version }}"
+    depth: 1
+    force: true
+
+- name: Ensure IRIS web certificates directory exists
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates"
+    state: directory
+    mode: "0755"
+
+- name: Generate self-signed TLS certificate for IRIS
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - rsa:2048
+      - -sha256
+      - -days
+      - "{{ iris_cert_days }}"
+      - -nodes
+      - -keyout
+      - "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_key_filename }}"
+      - -out
+      - "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+      - -subj
+      - "/CN={{ iris_hostname }}"
+      - -addext
+      - "subjectAltName={{ iris_cert_san }}"
+    creates: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+
+- name: Set permissions on IRIS TLS key for nginx container user (www-data, uid/gid 33)
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_key_filename }}"
+    owner: 0
+    group: 33
+    mode: "0640"
+  register: iris_tls_permissions
+
+- name: Set permissions on IRIS TLS certificate
+  ansible.builtin.file:
+    path: "{{ iris_src_dir }}/certificates/web_certificates/{{ iris_cert_filename }}"
+    owner: 0
+    group: 33
+    mode: "0644"
+
+- name: Check for existing DFIR-IRIS environment file
+  ansible.builtin.stat:
+    path: "{{ iris_src_dir }}/.env"
+  register: iris_env_existing
+
+- name: Read previous DFIR-IRIS administrator identity
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -E
+      - '^IRIS_ADM_(USERNAME|EMAIL)='
+      - "{{ iris_src_dir }}/.env"
+  register: iris_previous_env_identity
+  changed_when: false
+  failed_when: false
+  when: iris_env_existing.stat.exists
+
+- name: Record previous DFIR-IRIS administrator identity
+  ansible.builtin.set_fact:
+    iris_env_previous_username: "{{ iris_previous_lines | select('match', '^IRIS_ADM_USERNAME=') | map('regex_replace', '^IRIS_ADM_USERNAME=', '') | first | default('', true) }}"
+    iris_env_previous_email: "{{ iris_previous_lines | select('match', '^IRIS_ADM_EMAIL=') | map('regex_replace', '^IRIS_ADM_EMAIL=', '') | first | default('', true) }}"
+  vars:
+    iris_previous_lines: "{{ (iris_previous_env_identity.stdout | default('')).splitlines() }}"
+
+- name: Check whether DFIR-IRIS app container is running
+  ansible.builtin.command:
+    cmd: docker compose ps -q app
+    chdir: "{{ iris_src_dir }}"
+  register: iris_app_container
+  changed_when: false
+
+- name: Reconcile DFIR-IRIS administrator identity before environment update
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - app
+      - python
+      - -c
+      - "{{ lookup('file', playbook_dir ~ '/../roles/iris/files/reconcile_admin.py') }}"
+    chdir: "{{ iris_src_dir }}"
+    stdin: "{{ iris_identity_payload | to_json }}"
+    stdin_add_newline: true
+  vars:
+    iris_identity_payload:
+      mode: identity
+      username: "{{ iris_adm_username }}"
+      email: "{{ iris_adm_email }}"
+      old_username: "{{ iris_env_previous_username }}"
+      old_email: "{{ iris_env_previous_email }}"
+  register: iris_admin_identity_reconcile
+  changed_when: "'\"changed\": true' in (iris_admin_identity_reconcile.stdout | default(''))"
+  when:
+    - iris_env_existing.stat.exists
+    - iris_app_container.stdout | default('') | trim | length > 0
+
+- name: Render DFIR-IRIS environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ iris_src_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  register: iris_env_file
+
+- name: Pull DFIR-IRIS container images
+  ansible.builtin.command:
+    cmd: docker compose pull
+    chdir: "{{ iris_src_dir }}"
+  register: iris_compose_pull
+  changed_when: "'Downloaded newer image' in (iris_compose_pull.stdout ~ iris_compose_pull.stderr)"
+
+- name: Start DFIR-IRIS stack
+  ansible.builtin.command:
+    cmd: docker compose up -d --remove-orphans
+    chdir: "{{ iris_src_dir }}"
+  register: iris_compose_up
+  changed_when: >-
+    'Started' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    'Created' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    'Recreated' in (iris_compose_up.stdout ~ iris_compose_up.stderr) or
+    iris_env_file.changed
+
+- name: Restart nginx after TLS permission change
+  ansible.builtin.command:
+    cmd: docker compose restart nginx
+    chdir: "{{ iris_src_dir }}"
+  when: iris_tls_permissions.changed
+  changed_when: true
+
+- name: Wait for DFIR-IRIS web interface to become ready
+  ansible.builtin.uri:
+    url: "https://localhost:{{ iris_https_port }}/api/ping"
+    method: GET
+    validate_certs: false
+    status_code: 401
+  register: iris_web_ready
+  until: iris_web_ready.status == 401
+  retries: 90
+  delay: 10
+
+- name: Reconcile DFIR-IRIS administrator account with vault values
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - exec
+      - -T
+      - app
+      - python
+      - -c
+      - "{{ lookup('file', playbook_dir ~ '/../roles/iris/files/reconcile_admin.py') }}"
+    chdir: "{{ iris_src_dir }}"
+    stdin: "{}"
+    stdin_add_newline: true
+  register: iris_admin_reconcile
+  changed_when: "'\"changed\": true' in (iris_admin_reconcile.stdout | default(''))"
+
+- name: Parse DFIR-IRIS administrator reconciliation result
+  ansible.builtin.set_fact:
+    iris_admin_reconcile_result: "{{ (iris_admin_result_line | split('=', 1))[1] | from_json }}"
+  vars:
+    iris_admin_result_line: >-
+      {{ iris_admin_reconcile.stdout_lines
+         | select('match', '^IRIS_ADMIN_RESULT=')
+         | list | last | default('IRIS_ADMIN_RESULT={}') }}
+  when: iris_admin_reconcile.stdout_lines is defined
+
+- name: Warn when IRIS administrator API key changed
+  ansible.builtin.debug:
+    msg: >-
+      The DFIR-IRIS administrator API key changed in the database. Re-run
+      wazuh_iris_integration.yml so XDR-01-SRV uses the new API key.
+  when: (iris_admin_reconcile_result | default({})).api_key_changed | default(false)
+
+- name: Wait for DFIR-IRIS API to accept the admin API key
+  ansible.builtin.uri:
+    url: "https://localhost:{{ iris_https_port }}/api/ping"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ iris_adm_api_key }}"
+    validate_certs: false
+    status_code: 200
+  register: iris_ping
+  until: iris_ping.status == 200
+  retries: 90
+  delay: 10
+  no_log: true
+
+- name: Show DFIR-IRIS access information
+  ansible.builtin.debug:
+    msg:
+      - "DFIR-IRIS is available at https://{{ iris_hostname }}"
+      - "Admin user: {{ (iris_admin_reconcile_result | default({})).username | default(iris_adm_username) }} (password and API key in secret_vault.yml)"
+      - "Admin account changes this run: {{ (iris_admin_reconcile_result | default({})).changes | default([]) | join(', ') or 'none' }}"
+      - "Default customer: IrisInitialClient (id {{ iris_customer_id }})"

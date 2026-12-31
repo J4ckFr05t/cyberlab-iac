@@ -103,6 +103,9 @@ This directory contains the Terraform configuration for managing Proxmox Virtual
    
    **Note**: Adjust the script if you add more UEFI-based VMs (those with `"bios": "ovmf"`).
 
+   > [!NOTE]
+   > `SOC-01-SRV` is sized with a 64 GB disk for the DFIR-IRIS Docker stack. Terraform ignores `disk` changes on existing VMs (`lifecycle.ignore_changes`), so changing `size` in `vms.json` only affects newly created VMs. To grow an existing `SOC-01-SRV` disk, resize it manually on the Proxmox host (e.g. `qm resize 207 scsi0 +32G`) and then extend the partition and filesystem inside the VM.
+
 4. **Destroy**: Remove specific VMs or all infrastructure.
    ```bash
    terraform destroy

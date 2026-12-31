@@ -1,0 +1,53 @@
+---
+- name: Ensure any missing DFIR-IRIS secrets exist in secret_vault.yml
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../scripts/ensure_iris_vault_secrets.py"
+      - --vault
+      - "{{ playbook_dir }}/../inventory/group_vars/secret_vault.yml"
+      - --vault-pass
+      - "{{ playbook_dir }}/../.vault_pass"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  register: iris_vault_sync
+  changed_when: "'Added ' in (iris_vault_sync.stdout | default(''))"
+  tags: always
+
+- include_vars: "{{ playbook_dir }}/../inventory/group_vars/secret_vault.yml"
+  tags: always
+
+- name: Verify required DFIR-IRIS secrets are present in secret_vault.yml
+  ansible.builtin.assert:
+    that:
+      - iris_adm_username | default('') | length > 0
+      - iris_adm_email | default('') | length > 0
+      - iris_adm_password is defined
+      - iris_adm_password | length > 0
+      - iris_adm_api_key is defined
+      - iris_adm_api_key | length > 0
+      - iris_secret_key is defined
+      - iris_security_password_salt is defined
+      - postgres_password is defined
+      - postgres_admin_password is defined
+    fail_msg: >-
+      secret_vault.yml is missing one or more DFIR-IRIS secrets
+      (iris_adm_password, iris_adm_api_key, iris_secret_key,
+      iris_security_password_salt, postgres_password, postgres_admin_password).
+      On the machine that runs Ansible, from the repository root run:
+      ./venv/bin/python scripts/ensure_iris_vault_secrets.py
+      then re-run this playbook.
+    quiet: true
+  tags: always
+
+- import_tasks: cleanup_thehive.yml
+  tags: [cleanup, cleanup_thehive]
+  when: remove_legacy_thehive | bool
+
+- import_tasks: docker.yml
+  tags: docker
+
+- import_tasks: install.yml
+  tags: install

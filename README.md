@@ -55,8 +55,8 @@ Configure services and security tools.
     5.  **Enroll Elastic Agents** (`enroll_elastic_agents.yml`)
     6.  **Setup Wazuh** (`setup_wazuh.yml`)
     7.  **Enroll Wazuh Agents** (`enroll_wazuh_agents.yml`)
-    8.  **Setup TheHive** (`setup_thehive.yml`)
-    9.  **Wazuh-TheHive Integration** (`wazuh_thehive_integration.yml`)
+    8.  **Setup DFIR-IRIS** (`setup_iris.yml`)
+    9.  **Wazuh-IRIS Integration** (`wazuh_iris_integration.yml`)
     10. **Setup Suricata** (`suricata_setup.yml`)
 
 👉 **[Detailed Ansible Instructions](ansible/README.md)**
@@ -67,5 +67,6 @@ The lab consists of:
 - **Router**: pfSense (Gateway)
 - **Identity**: Windows Server 2022 (Domain Controller)
 - **SIEM**: ELK Stack + Fleet Server (Ubuntu)
-- **XDR**: Wazuh Manager (Ubuntu)
+- **Wazuh**: Wazuh Manager (Ubuntu)
+- **Case Management / IR**: DFIR-IRIS (Ubuntu)
 - **Endpoints**: Windows 11 & Ubuntu Desktop workstations

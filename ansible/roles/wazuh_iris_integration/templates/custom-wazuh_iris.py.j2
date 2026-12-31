@@ -1,0 +1,122 @@
+#!{{ wazuh_python_bin }}
+# custom-wazuh_iris.py
+# Custom Wazuh integration that forwards alerts to DFIR-IRIS.
+# Based on the integration published by Wazuh:
+# https://wazuh.com/blog/enhancing-incident-response-with-wazuh-and-dfir-iris-integration/
+
+import sys
+import json
+import requests
+import logging
+
+# Configure logging
+logging.basicConfig(
+    filename='/var/ossec/logs/integrations.log',
+    level=logging.INFO,
+    format='%(asctime)s %(levelname)s: %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S',
+)
+
+
+def format_alert_details(alert_json):
+    """Build a readable description from the Wazuh alert."""
+    rule = alert_json.get("rule", {})
+    agent = alert_json.get("agent", {})
+    mitre = rule.get("mitre", {})
+
+    mitre_ids = ', '.join(mitre.get("id", ["N/A"]))
+    mitre_tactics = ', '.join(mitre.get("tactic", ["N/A"]))
+    mitre_techniques = ', '.join(mitre.get("technique", ["N/A"]))
+
+    details = [
+        f"Rule ID: {rule.get('id', 'N/A')}",
+        f"Rule Level: {rule.get('level', 'N/A')}",
+        f"Rule Description: {rule.get('description', 'N/A')}",
+        f"Agent ID: {agent.get('id', 'N/A')}",
+        f"Agent Name: {agent.get('name', 'N/A')}",
+        f"MITRE IDs: {mitre_ids}",
+        f"MITRE Tactics: {mitre_tactics}",
+        f"MITRE Techniques: {mitre_techniques}",
+        f"Location: {alert_json.get('location', 'N/A')}",
+        f"Full Log: {alert_json.get('full_log', 'N/A')}",
+    ]
+    return '\n'.join(details)
+
+
+def wazuh_level_to_iris_severity(level):
+    """Convert Wazuh rule level (0-15) to IRIS severity (1-6)."""
+    if level < 5:
+        return 2
+    if level < 7:
+        return 3
+    if level < 10:
+        return 4
+    if level < 13:
+        return 5
+    return 6
+
+
+def main():
+    # Wazuh calls the integration with: alert_file api_key hook_url
+    if len(sys.argv) < 4:
+        logging.error("Insufficient arguments provided. Exiting.")
+        sys.exit(1)
+
+    alert_file = sys.argv[1]
+    api_key = sys.argv[2]
+    hook_url = sys.argv[3]
+
+    try:
+        with open(alert_file) as f:
+            alert_json = json.load(f)
+    except Exception as e:
+        logging.error(f"Failed to read alert file: {e}")
+        sys.exit(1)
+
+    alert_details = format_alert_details(alert_json)
+    alert_level = alert_json.get("rule", {}).get("level", 0)
+    severity = wazuh_level_to_iris_severity(alert_level)
+
+    payload = json.dumps({
+        "alert_title": alert_json.get("rule", {}).get("description", "No Description"),
+        "alert_description": alert_details,
+        "alert_source": "Wazuh",
+        "alert_source_ref": str(alert_json.get("id", "Unknown ID")),
+        "alert_source_link": "{{ wazuh_dashboard_url }}",
+        "alert_severity_id": severity,
+        "alert_status_id": 2,  # New
+        "alert_source_event_time": alert_json.get("timestamp", "Unknown Timestamp"),
+        "alert_note": "",
+        "alert_tags": f"wazuh,{alert_json.get('agent', {}).get('name', 'N/A')}",
+        "alert_customer_id": {{ iris_customer_id }},
+        "alert_source_content": alert_json,
+    })
+
+    try:
+        # IRIS uses a self-signed certificate in the lab, so TLS verification is disabled.
+        response = requests.post(
+            hook_url,
+            data=payload,
+            headers={
+                "Authorization": "Bearer " + api_key,
+                "content-type": "application/json",
+            },
+            verify=False,
+            timeout=15,
+        )
+        if response.status_code in [200, 201, 202, 204]:
+            logging.info(f"Sent alert to IRIS. Response status code: {response.status_code}")
+        else:
+            logging.error(
+                f"Failed to send alert to IRIS. Response status code: {response.status_code} - {response.text}"
+            )
+    except Exception as e:
+        logging.error(f"Failed to send alert to IRIS: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        logging.exception("Unhandled error in custom-wazuh_iris integration")
